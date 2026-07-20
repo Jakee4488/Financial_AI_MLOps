@@ -4,13 +4,6 @@ import sys
 import glob
 import subprocess
 
-WHEEL_GLOBS = ["/Volumes/*/financial_transactions/packages/financial_ai_mlops-*.whl"]
-wheel_candidates = sorted([w for p in WHEEL_GLOBS for w in glob.glob(p)], reverse=True)
-if wheel_candidates:
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--quiet", wheel_candidates[0]])
-
-dbutils.library.restartPython()
-
 # COMMAND ----------
 from financial_transactions.config import ProjectConfig, Tags
 from financial_transactions.models.model_tournament import ModelTournament
@@ -18,7 +11,6 @@ from financial_transactions.serving.model_serving import AnomalyModelServing
 
 config = ProjectConfig.from_yaml("../../project_config.yml", env="dev")
 tags = Tags(git_sha=dbutils.widgets.get("git_sha", "dev"), branch=dbutils.widgets.get("branch", "main"))
-
 # 1. Run Full Tournament
 tournament = ModelTournament(config, tags, spark)
 result = tournament.run_tournament()

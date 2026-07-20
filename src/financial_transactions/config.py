@@ -97,11 +97,78 @@ class ProjectConfig(BaseModel):
         :param env: Environment name (prd, acc, or dev)
         :return: ProjectConfig instance
         """
+        import logging
+        import os
+        import tempfile
+
+        import mlflow
+
+        # Suppress Spark Connect configuration warnings that are non-fatal but noisy
+        logging.getLogger("pyspark.sql.connect.client.logging").setLevel(logging.CRITICAL)
+
+        # Force MLflow to use a system temporary directory instead of the current working directory.
+        # This is critical on Windows to prevent PermissionError [WinError 32] when MLflow
+        # tries to clean up temporary artifact directories.
+        temp_dir = os.path.join(tempfile.gettempdir(), "mlflow_tmp")
+        os.makedirs(temp_dir, exist_ok=True)
+        os.environ["MLFLOW_TMP_DIR"] = temp_dir
+
+        # Attempt to set MLflow URIs for Databricks.
+        # We check for credentials first to avoid MlflowException on local runs without auth.
+        is_local = True
+        try:
+            # If we are in Databricks, this is safe and expected.
+            if "DATABRICKS_RUNTIME_VERSION" in os.environ:
+                mlflow.set_tracking_uri("databricks")
+                mlflow.set_registry_uri("databricks-uc")
+                is_local = False
+            else:
+                # If local, try to use databricks-sdk to see if credentials exist.
+                # We try the profile matching our environment name first.
+                from databricks.sdk import Config
+
+                try:
+                    db_cfg = Config(profile=env)
+                    if db_cfg.host:
+                        os.environ["DATABRICKS_CONFIG_PROFILE"] = env
+                        mlflow.set_tracking_uri("databricks")
+                        mlflow.set_registry_uri("databricks-uc")
+                        is_local = False
+                except Exception:
+                    # Fallback to default credential discovery
+                    db_cfg = Config()
+                    if db_cfg.host:
+                        mlflow.set_tracking_uri("databricks")
+                        mlflow.set_registry_uri("databricks-uc")
+                        is_local = False
+        except Exception:
+            pass
+
+        if is_local:
+            # If no credentials found or other error, fallback to local tracking
+            # to avoid the spark.mlflow.modelRegistryUri restricted config error in Spark Connect.
+            try:
+                # Use a proper URI for local tracking to avoid CWD locks on Windows
+                local_path = os.path.abspath("mlruns")
+                os.makedirs(local_path, exist_ok=True)
+                local_uri = local_path.replace(os.sep, "/")
+                mlflow.set_tracking_uri(f"file:///{local_uri}")
+            except Exception:
+                pass
+
         if env not in ["prd", "acc", "dev"]:
             raise ValueError(f"Invalid environment: {env}. Expected 'prd', 'acc', or 'dev'")
 
         with open(config_path) as f:
             config_dict = yaml.safe_load(f)
+            
+            # If local, strip leading slashes from experiment names to avoid path issues
+            if is_local:
+                if "experiment_name_basic" in config_dict:
+                    config_dict["experiment_name_basic"] = config_dict["experiment_name_basic"].lstrip("/")
+                if "experiment_name_custom" in config_dict:
+                    config_dict["experiment_name_custom"] = config_dict["experiment_name_custom"].lstrip("/")
+
             config_dict["catalog_name"] = config_dict[env]["catalog_name"]
             config_dict["schema_name"] = config_dict[env]["schema_name"]
 
@@ -126,6 +193,24 @@ class Tags(BaseModel):
     git_sha: str
     branch: str
     run_id: str | None = None
+
+    @classmethod
+    def from_dbutils(cls, dbutils: Any) -> Tags:
+        """Create Tags from dbutils widgets with defaults.
+
+        This handles cases where widgets might not be defined in the session.
+        """
+        try:
+            git_sha = dbutils.widgets.get("git_sha")
+        except Exception:
+            git_sha = "dev"
+
+        try:
+            branch = dbutils.widgets.get("branch")
+        except Exception:
+            branch = "main"
+
+        return cls(git_sha=git_sha, branch=branch)
 
     def to_dict(self) -> dict[str, str | None]:
         """Convert the Tags instance to a dictionary."""

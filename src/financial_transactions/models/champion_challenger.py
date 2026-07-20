@@ -153,38 +153,57 @@ class ChampionChallenger:
         :param challenger_result: ModelResult of the winning challenger
         :return: Registered model version number
         """
+        import time
+
         logger.info(f"🏆 Promoting {challenger_result.model_type} as new champion...")
 
-        # Register model
-        registered_model = mlflow.register_model(
-            model_uri=challenger_result.model_uri,
+        # Ensure we are in Unity Catalog mode
+        mlflow.set_registry_uri("databricks-uc")
+
+        client = MlflowClient()
+
+        # Register model using the client directly to avoid fluent API overhead/locks
+        try:
+            client.create_registered_model(self.model_name)
+        except Exception:
+            pass
+
+        model_version = client.create_model_version(
             name=self.model_name,
+            source=challenger_result.model_uri,
+            run_id=challenger_result.run_id,
             tags={"model_type": challenger_result.model_type},
         )
 
-        client = MlflowClient()
+        # Wait for model version to be READY
+        for _ in range(10):
+            mv = client.get_model_version(self.model_name, model_version.version)
+            if mv.status == "READY":
+                break
+            logger.info(f"Waiting for champion version {model_version.version} to be READY...")
+            time.sleep(2)
 
         # Set champion alias
         client.set_registered_model_alias(
             name=self.model_name,
             alias="champion",
-            version=registered_model.version,
+            version=model_version.version,
         )
 
         # Also set latest-model alias for compatibility
         client.set_registered_model_alias(
             name=self.model_name,
             alias="latest-model",
-            version=registered_model.version,
+            version=model_version.version,
         )
 
         logger.info(
             f"✅ Champion promoted: {challenger_result.model_type} "
-            f"v{registered_model.version} ({self.primary_metric}="
+            f"v{model_version.version} ({self.primary_metric}="
             f"{challenger_result.metrics.get(self.primary_metric, 0):.4f})"
         )
 
-        return str(registered_model.version)
+        return str(model_version.version)
 
     def log_comparison(self, result: ComparisonResult) -> None:
         """Log comparison results to MLflow.
