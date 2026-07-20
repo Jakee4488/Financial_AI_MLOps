@@ -1019,7 +1019,7 @@ Location: project root. Defines the Databricks Asset Bundle.
 
 | Target | Mode | Workspace Host | Catalog | Root Path |
 |---|---|---|---|---|
-| `dev` (default) | `development` | `https://8259560517811498.8.gcp.databricks.com` | `mlops_dev` | `~/.bundle/dev/financial-ai-mlops` |
+| `dev` (default) | `development` | `https://dbc-e19e4d68-b1a4.cloud.databricks.com` | `mlops_dev` | `~/.bundle/dev/financial-ai-mlops` |
 | `acc` | — | same workspace | `mlops_acc` | `/Workspace/Shared/.bundle/acc/financial-ai-mlops` |
 | `prd` | `production` | same workspace | `mlops_prd` | `/Workspace/Shared/.bundle/prd/financial-ai-mlops` |
 

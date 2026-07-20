@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import mlflow
+import os
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.serving import EndpointCoreConfigInput, ServedEntityInput
 from loguru import logger
@@ -22,7 +23,13 @@ class AnomalyModelServing:
     """
 
     def __init__(self, model_name: str, endpoint_name: str) -> None:
-        self.workspace = WorkspaceClient()
+        # Initialize workspace client using the same profile as MLflow if set
+        profile = os.environ.get("DATABRICKS_CONFIG_PROFILE")
+        if profile:
+            self.workspace = WorkspaceClient(profile=profile)
+        else:
+            self.workspace = WorkspaceClient()
+
         self.endpoint_name = endpoint_name
         self.model_name = model_name
         self._canary_version: str | None = None

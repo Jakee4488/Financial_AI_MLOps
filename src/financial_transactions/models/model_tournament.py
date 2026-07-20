@@ -7,6 +7,7 @@ as the "challenger" for the champion/challenger gate.
 
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import dataclass
 
@@ -175,19 +176,37 @@ class ModelTournament:
             mlflow.log_metric("num_models", len(result.all_results))
 
             # Log comparison table as artifact
-            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
-                tournament_data = {
-                    "winner": result.challenger.model_type,
-                    "results": [
-                        {"model": r.model_type, "metrics": r.metrics, "run_id": r.run_id} for r in result.all_results
-                    ],
-                }
-                json.dump(tournament_data, f, indent=2)
-                mlflow.log_artifact(f.name, "tournament")
+            json_path = None
+            try:
+                with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
+                    tournament_data = {
+                        "winner": result.challenger.model_type,
+                        "results": [
+                            {"model": r.model_type, "metrics": r.metrics, "run_id": r.run_id} for r in result.all_results
+                        ],
+                    }
+                    json.dump(tournament_data, f, indent=2)
+                    json_path = f.name
+                mlflow.log_artifact(json_path, "tournament")
+            finally:
+                if json_path and os.path.exists(json_path):
+                    try:
+                        os.remove(json_path)
+                    except Exception:
+                        pass
 
             # Log comparison table as CSV
-            with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
-                result.comparison_table.to_csv(f.name, index=False)
-                mlflow.log_artifact(f.name, "tournament")
+            csv_path = None
+            try:
+                with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
+                    result.comparison_table.to_csv(f.name, index=False)
+                    csv_path = f.name
+                mlflow.log_artifact(csv_path, "tournament")
+            finally:
+                if csv_path and os.path.exists(csv_path):
+                    try:
+                        os.remove(csv_path)
+                    except Exception:
+                        pass
 
         logger.info("Tournament results logged to MLflow")
