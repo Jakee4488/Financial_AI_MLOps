@@ -14,6 +14,8 @@ resources:
               - "300"
               - "--symbols"
               - "AAPL,MSFT,GOOGL,AMZN,TSLA"
+              - "--mode"
+              - "rest"
               - "--output"
               - "dbfs:/Volumes/${var.catalog_name}/${var.schema_name}/streaming_landing/trades"
               - "--batch-interval"

@@ -51,6 +51,8 @@ targets:
       schedule_pause_status: PAUSED
       catalog_name: mlops_dev
       schema_name: financial_transactions
+      finnhub_api_key: d9gfnrhr01qq65362d10d9gfnrhr01qq65362d1g
+      alphavantage_api_key: 76NX9WFFHX2TLWUV
 
   acc:
     presets:

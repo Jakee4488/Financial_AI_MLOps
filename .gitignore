@@ -45,3 +45,4 @@ dashboard/data/*.json
 checkpoints/
 
 /data
+batch*

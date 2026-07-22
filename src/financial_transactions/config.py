@@ -9,12 +9,14 @@ from pydantic import BaseModel
 
 
 class StreamingConfig(BaseModel):
-    """Configuration for Finnhub WebSocket streaming."""
+    """Configuration for Finnhub streaming and REST API ingestion."""
 
     finnhub_api_key: str = ""
     finnhub_ws_url: str = "wss://ws.finnhub.io"
+    finnhub_rest_url: str = "https://finnhub.io/api/v1"
     finnhub_symbols: list[str] = []
     batch_interval_seconds: int = 30
+    finnhub_poll_interval_seconds: int = 10
     checkpoint_base: str = "/Workspace/checkpoints/financial-anomaly"
     max_records_per_batch: int = 1000
     watermark_delay: str = "2 minutes"

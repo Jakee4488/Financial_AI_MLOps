@@ -32,6 +32,7 @@ def main() -> None:
     parser.add_argument("--output", type=str, default="./data/landing/trades", help="Output path")
     parser.add_argument("--batch-interval", type=int, default=30, help="Flush interval in seconds")
     parser.add_argument("--api-key", type=str, default="", help="Finnhub API key (overrides env var)")
+    parser.add_argument("--mode", type=str, choices=["websocket", "rest"], default="rest", help="Collection mode (websocket requires premium for some symbols)")
     args = parser.parse_args()
 
     api_key = args.api_key or os.getenv("FINNHUB_API_KEY", "")
@@ -49,9 +50,16 @@ def main() -> None:
         landing_zone_path=args.output,
     )
 
-    os.makedirs(args.output, exist_ok=True)
+    try:
+        from pyspark.sql import SparkSession
+        spark = SparkSession.builder.getOrCreate()
+    except Exception:
+        spark = None
 
-    collector = FinnhubCollector(config, spark=None, output_path=args.output)
+    if spark is None:
+        os.makedirs(args.output, exist_ok=True)
+
+    collector = FinnhubCollector(config, spark=spark, output_path=args.output)
 
     logger.info(f"Starting collector: symbols={args.symbols}, duration={args.duration}s")
     duration = args.duration if args.duration > 0 else None
@@ -67,7 +75,7 @@ def main() -> None:
                 "Try crypto symbols (e.g., BINANCE:BTCUSDT) for 24/7 data."
             )
 
-    collector.start(duration=duration)
+    collector.start(duration=duration, mode=args.mode)
     
     # Check if any data was collected
     if collector.get_buffer_size() == 0:
