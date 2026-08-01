@@ -101,10 +101,11 @@ Once the GitHub Actions succeed, head over to the Databricks Workspace (`dev`, `
    - Ensure the newly deployed definitions exist inside your target directory.
    - Check the **Job Runs** overview. Ensure the `financial_retraining_workflow` triggered by the GitHub CD Pipeline kicked off successfully.
 2. **Variables and Injection:**
-   - Review an executed job’s parameter arguments and tags. Ensure the Git SHA and branch names passed in from `${{ github.sha }}` and `${{ github.ref_name }}` populated correctly.
+   - Review an executed job's parameter arguments and tags. Ensure the Git SHA and branch names passed in from `${{ github.sha }}` and `${{ github.ref_name }}` populated correctly.
 3. **Pipeline (Delta Live Tables) Verification:**
    - Navigate to **Delta Live Tables**.
-   - Check if your DLT pipeline executes without issue, picking up the right `dev`/`prd` configurations respectively.
+   - Check if the `financial-streaming-dlt` pipeline executes without issue, picking up the right `dev`/`prd` configurations respectively.
+   - The `financial-processing-workflow` job should also appear — this is triggered by file arrival in the landing zone volume.
    - Look for the physical Databricks SQL tables in the Unity Catalog `mlops_dev` (or production equivalent) catalog. 
 4. **Endpoint/Compute Check:**
    - Finally, verify that any model serving endpoints attached expected the correct new registry version.

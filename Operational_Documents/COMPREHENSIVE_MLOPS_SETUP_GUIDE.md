@@ -15,16 +15,17 @@ It is written for this repository's Databricks Asset Bundles (DAB) layout.
 Target workflow:
 1. **Ingest market data** into Bronze.
 2. **Transform** Bronze -> Silver -> Gold features in DLT.
-3. **Train multiple candidate models** (tournament).
-4. **Select and promote champion** in MLflow Model Registry.
-5. **Score streaming data** with the champion model.
-6. **Retrain weekly** (plus drift-triggered retraining if needed).
+3. **Bootstrap with Discovery** (full 4-model tournament → immediate champion).
+4. **Retrain incrementally** (top-2 architectures → canary deploy).
+5. **Evaluate A/B test** and promote or rollback.
+6. **Drift monitoring** triggers retraining if needed.
 
 Core bundle resources:
-- `resources/ingestion_workflow.yml`  -> `financial_historical_ingestion`
-- `resources/streaming_pipeline.yml`  -> `financial_streaming_workflow` (Job) + `financial_streaming_pipeline` (DLT)
-- `resources/retraining_workflow.yml` -> `financial_retraining_workflow`
-- `resources/drift_monitoring.yml`   -> `drift_monitoring_job`
+- `resources/finnhub_ingestion.yml`       -> `financial_ingestion_workflow`
+- `resources/alphavantage_ingestion.yml`   -> `financial_historical_ingestion`
+- `resources/dlt_pipeline.yml`             -> `financial_streaming_pipeline` (DLT) + `financial_processing_workflow` (Job, file-arrival trigger)
+- `resources/retraining_workflow.yml`      -> `financial_discovery_workflow` + `financial_retraining_workflow` + `financial_ab_testing_workflow`
+- `resources/drift_monitoring.yml`         -> `drift_monitoring_job`
 
 ---
 
@@ -99,6 +100,8 @@ databricks bundle deploy -t dev
 databricks bundle run financial_streaming_pipeline -t dev
 ```
 
+Alternatively, the `financial_processing_workflow` job triggers the DLT pipeline automatically on file arrival in the landing zone.
+
 Validate medallion outputs:
 
 ```sql
@@ -121,17 +124,49 @@ Then rerun the pipeline.
 
 ---
 
-## 5) Train, Evaluate, and Select Best Model
+## 5) Three-Mode Training Architecture
 
-Run tournament + deployment workflow:
+### 5.1 Mode 1 — Discovery (Initial Bootstrap)
+
+Run the discovery workflow to perform a full 4-model tournament and bootstrap the first champion:
+
+```powershell
+databricks bundle run financial_discovery_workflow -t dev
+```
+
+This executes `train_discovery.py`, which:
+1. Runs a full tournament: LightGBM, XGBoost, Random Forest, Isolation Forest.
+2. Registers the winner as **Champion** in the UC Model Registry.
+3. Deploys immediately to **100% production traffic**.
+
+**Use this mode** for initial setup or after a full model reset.
+
+### 5.2 Mode 2 — Incremental Retraining (Nightly)
+
+The continuous retraining workflow runs on a nightly schedule:
 
 ```powershell
 databricks bundle run financial_retraining_workflow -t dev
 ```
 
-This executes:
-1. `train_tournament.py`
-2. `deploy_anomaly_model.py`
+This executes `train_incremental.py`, which:
+1. Identifies the **top 2 performing architectures** from prior MLflow runs.
+2. Retrains only those 2 models on the latest Gold data.
+3. Registers the winner as **Challenger**.
+4. Deploys the Challenger as a **50% canary** alongside the current Champion.
+
+### 5.3 Mode 3 — A/B Test Evaluation
+
+After sufficient canary traffic, conclude the A/B test:
+
+```powershell
+databricks bundle run financial_ab_testing_workflow -t dev
+```
+
+This executes `evaluate_ab_test.py`, which:
+1. Compares PR-AUC of the Champion vs Challenger.
+2. If Challenger wins → **promotes to Champion** (100% traffic).
+3. If Champion wins → **rolls back** to Champion only (100% traffic).
 
 ### Evaluation strategy (recommended)
 
@@ -153,12 +188,10 @@ Promote only if all are true:
 
 ## 6) Deploy Champion to Streaming Inference
 
-Model deployment is handled by `deploy_anomaly_model.py` in the retraining workflow.
-
-Operationally:
-1. Champion alias is updated in Model Registry.
-2. Streaming inference path reads champion version.
-3. New data in Gold is scored with active champion.
+Model deployment is handled automatically by the training scripts:
+- **Discovery mode**: deploys immediately to 100% via `AnomalyModelServing.deploy_or_update()`.
+- **Incremental mode**: deploys as 50% canary via `AnomalyModelServing.deploy_canary()`.
+- **A/B evaluation**: promotes to 100% via `AnomalyModelServing.promote_to_production()` or rolls back via `AnomalyModelServing.rollback()`.
 
 Post-deploy validations:
 - champion alias points to expected model version,
@@ -197,11 +230,12 @@ For production:
 ## 8) Drift + Weekly Retraining Strategy (Recommended)
 
 Use hybrid automation:
-1. **Baseline cadence**: weekly retraining job.
+1. **Baseline cadence**: weekly/nightly retraining job (Mode 2 — incremental).
 2. **Drift monitor** (`drift_monitoring_job`) runs every 30 minutes.
 3. **Escalation policy**:
    - if drift exceeds threshold, trigger retraining immediately,
-   - else wait for next weekly cycle.
+   - else wait for next scheduled cycle.
+4. **A/B evaluation** (Mode 3) concludes any pending canary tests.
 
 This balances model freshness and compute cost.
 
@@ -242,7 +276,8 @@ databricks bundle run financial_streaming_pipeline -t prd
 - UC infra exists in dev/acc/prd.
 - Landing volume path exists and receives data.
 - DLT run succeeds end-to-end (Bronze/Silver/Gold).
-- Tournament run completes and champion is promoted.
-- Streaming inference validates on fresh data.
-- Weekly retraining schedule is configured and unpaused in target env.
+- Discovery workflow completes and champion is deployed.
+- Incremental retraining workflow produces canary deployment.
+- A/B test evaluation concludes and promotes/rolls back correctly.
+- Nightly retraining schedule is configured and unpaused in target env.
 - Drift monitor is active and alerting thresholds are validated.

@@ -12,8 +12,9 @@ Financial_AI_MLOps/
 ├── .github/workflows/        # CI/CD automation (GitHub Actions)
 ├── .sops.yaml                # Secret encryption rules (Age/SOPS)
 ├── .venv/                    # Python virtual environment
+├── AB_testing_notebook/      # A/B testing notebook workspace (reserved)
 ├── Operational_Documents/    # ← You are here — runbooks, guides, references
-├── dashboard/                # Web-based monitoring dashboard (HTML/JS)
+├── dashboard/                # Web-based monitoring dashboard (HTML/JS/CSS)
 ├── databricks.yml            # Databricks Asset Bundle root config
 ├── dist/                     # Built Python wheel (output of `uv build`)
 ├── project_config.yml        # Master runtime configuration (YAML)
@@ -33,11 +34,14 @@ Financial_AI_MLOps/
 
 All jobs and pipelines defined here are deployed via `databricks bundle deploy`.
 
-| File | Databricks Resource | Schedule | Purpose |
+| File | Databricks Resource | Schedule / Trigger | Purpose |
 |---|---|---|---|
-| `ingestion_workflow.yml` | Job: `financial-api-ingestion-workflow` | Manual / event-triggered | Collect live trades, then run DLT |
-| `streaming_pipeline.yml` | Pipeline: `financial-streaming-dlt` | Triggered by ingestion job | DLT Bronze→Silver→Gold medallion |
-| `retraining_workflow.yml` | Job: `financial-retraining-workflow` | Nightly `0 0 0 * * ?` | Train 4 models + champion/challenger gate |
+| `finnhub_ingestion.yml` | Job: `financial-ingestion-workflow` | Manual / event-triggered | Collect live trades via Finnhub REST/WebSocket |
+| `alphavantage_ingestion.yml` | Job: `financial-historical-ingestion` | Manual / event-triggered | Collect historical OHLCV from Alpha Vantage |
+| `dlt_pipeline.yml` | Pipeline: `financial-streaming-dlt` + Job: `financial-processing-workflow` | File-arrival trigger on landing zone | DLT Bronze→Silver→Gold medallion |
+| `retraining_workflow.yml` | Job: `financial-discovery-workflow` | Manual (one-shot) | Full 4-model tournament → immediate champion |
+| | Job: `financial-retraining-workflow` | Nightly `0 0 0 * * ?` | Incremental top-2 retraining → canary deploy |
+| | Job: `financial-ab-testing-workflow` | Manual | Conclude A/B test → promote or rollback |
 | `drift_monitoring.yml` | Job: `financial-drift-monitoring` | Every 30 min `0 */30 * * * ?` | PSI/JS drift detection + retrain trigger |
 
 ---
@@ -51,8 +55,11 @@ These run directly inside Databricks as notebooks or `spark_python_task`. They i
 | `collect_finnhub_stream.py` | Ingestion | Runs `FinnhubCollector` for 5 minutes, dumps JSON to landing zone |
 | `collect_alphavantage_history.py` | Ingestion | Pulls historical OHLCV from Alpha Vantage REST API |
 | `dlt_pipeline.py` | Streaming DLT | Defines `bronze_trades`, `silver_trades`, `gold_trade_features` DLT tables |
-| `train_tournament.py` | Retraining | Runs 4-model tournament via `ModelTournament` |
-| `deploy_anomaly_model.py` | Retraining | Champion/challenger gate; registers winning model |
+| `train_discovery.py` | Discovery | Full 4-model tournament → register Champion → deploy to 100% traffic |
+| `train_incremental.py` | Retraining | Top-2 architecture retrain → register Challenger → 50/50 canary deploy |
+| `train_tournament.py` | Retraining (legacy) | Runs 4-model tournament via `ModelTournament` |
+| `deploy_anomaly_model.py` | Retraining (legacy) | Champion/challenger gate; registers winning model |
+| `evaluate_ab_test.py` | A/B Testing | Conclude A/B test: promote Challenger or rollback to Champion |
 | `detect_drift.py` | Drift Monitoring | Loads reference/current windows, runs `DriftDetector`, triggers retrain |
 | `rollback_model.py` | Drift Monitoring | Emergency: re-aliases previous champion in UC Model Registry |
 | `export_dashboard_metrics.py` | Monitoring | Exports JSON metrics files for the web dashboard |
@@ -89,9 +96,13 @@ src/financial_transactions/
 │   ├── performance_monitor.py   # PerformanceMonitor (Lakehouse Monitor)
 │   ├── retraining_trigger.py    # RetrainingTrigger (cooldown + daily limits)
 │   └── alerting.py              # AlertManager (webhook + Delta audit)
+├── serving/
+│   ├── model_serving.py         # AnomalyModelServing (endpoint management)
+│   ├── rollback_manager.py      # RollbackManager (emergency rollback)
+│   └── ab_testing.py            # ABTestManager (A/B experiment lifecycle)
 └── streaming/
     ├── alphavantage_collector.py # AlphaVantageCollector (REST historical)
-    ├── finnhub_collector.py      # FinnhubCollector (WebSocket real-time)
+    ├── finnhub_collector.py      # FinnhubCollector (WebSocket + REST real-time)
     └── stream_processor.py       # StreamProcessor (Bronze→Silver streaming)
 ```
 
@@ -123,6 +134,7 @@ All tests run with `pytest`. Spark tests auto-skip if `databricks-connect` is in
 |---|---|---|
 | `ci.yml` | Push to `main`/`develop`, PR to `main` | lint-and-test → security-scan → bundle-validate → build |
 | `cd.yml` | Push to `main`, workflow_dispatch | deploy-dev → deploy-acc → deploy-prd → (rollback) |
+| `protect_main.yml` | PR to `main`, push to `main` | Branch protection, PR naming, draft check |
 | `model_validation.yml` | Workflow dispatch | Standalone model validation job |
 
 ---
@@ -136,6 +148,7 @@ All tests run with `pytest`. Spark tests auto-skip if `databricks-connect` is in
 | `DEPLOYMENT_VALIDATION_GUIDE.md` | Step-by-step deployment checklist |
 | `GETTING_STARTED_PIPELINE_TESTING.md` | How to run and test all pipelines |
 | `RUNBOOK.md` | On-call incident response procedures |
+| `CICD_EXECUTION_GRAPH.md` | Full CI/CD + Databricks execution flow diagram with timing |
 | `SECURE_ACCESS_ENCRYPTION_GUIDE.md` | SOPS/Age secret management |
 | `SOPS_ENCRYPTION_SETUP.md` | SOPS tooling setup |
 | `AGE_SOPS_QUICKSTART.md` | Quick Age key generation guide |
@@ -180,6 +193,6 @@ Created by the pipelines at runtime under `mlops_<env>.financial_transactions`.
 
 | Resource | Name Pattern | Aliases |
 |---|---|---|
-| UC Model | `mlops_<env>.financial_transactions.anomaly_model_champion` | `champion`, `latest-model` |
+| UC Model | `mlops_<env>.financial_transactions.anomaly_model_champion` | `champion`, `challenger`, `latest-model` |
 | Experiment | `/Shared/financial-anomaly-basic` | — |
 | Experiment | `/Shared/financial-anomaly-custom` | — |

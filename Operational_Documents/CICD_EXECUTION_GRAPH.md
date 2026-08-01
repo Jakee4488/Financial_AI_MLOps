@@ -98,14 +98,13 @@ flowchart TD
     subgraph DB_RUNTIME["☁️ Databricks Workspace — Always-On Pipelines"]
         direction TB
 
-        subgraph INGEST["📥 Ingestion Workflow — Manual / Event"]
+        subgraph INGEST["📥 Ingestion — Separate Workflows"]
             direction LR
-            I1[collect_finnhub_stream.py\nFinnhubCollector\nWebSocket → Buffer → Delta]
-            I2[run_streaming_pipeline\nFire DLT trigger]
-            I1 -->|landing zone files| I2
+            I1[collect_finnhub_stream.py\nFinnhubCollector\nREST + WebSocket → JSON]
+            I2[collect_alphavantage_history.py\nAlphaVantageCollector\nREST → Delta]
         end
 
-        subgraph DLT["⚡ Streaming DLT Pipeline — financial-streaming-dlt"]
+        subgraph DLT["⚡ DLT Pipeline — financial-streaming-dlt\nTriggered by file arrival"]
             direction LR
             B[bronze_trades\nAuto Loader\nJSON → Delta]
             S[silver_trades\nDedup + Validate\n+ Enrich]
@@ -113,12 +112,15 @@ flowchart TD
             B -->|dlt.read_stream| S -->|dlt.read| G
         end
 
-        subgraph RETRAIN["🏆 Retraining Workflow — Nightly 00:00 UTC"]
+        subgraph RETRAIN["🏆 3-Mode Training Architecture"]
             direction LR
-            T1[train_tournament.py\n4-Model Tournament\nLightGBM · XGBoost\nRF · IsolationForest]
-            T2[deploy_anomaly_model.py\nChampion/Challenger Gate\nPROMOTE or REJECT]
+            T0[Mode 1: Discovery\ntrain_discovery.py\n4-Model Tournament\n→ Champion 100%]
+            T1[Mode 2: Incremental\ntrain_incremental.py\nTop-2 Retrain\n→ Canary 50%]
+            T2[Mode 3: A/B Eval\nevaluate_ab_test.py\nPromote or Rollback]
             T3[(UC Model Registry\nanomaly_model_champion\nalias: champion)]
-            T1 -->|challenger result| T2 -->|register + alias| T3
+            T0 -->|register + deploy| T3
+            T1 -->|register as challenger| T3
+            T2 -->|promote or rollback| T3
         end
 
         subgraph MONITOR["📊 Drift Monitoring — Every 30 min"]
@@ -134,7 +136,8 @@ flowchart TD
             M3 -->|No| MEND[✅ No action]
         end
 
-        I2 -->|triggers| DLT
+        I1 -->|landing zone files| DLT
+        I2 -->|historical files| DLT
         G -->|gold_trade_features| RETRAIN
         G -->|gold_trade_features| MONITOR
         M6 -->|triggers| RETRAIN
@@ -175,9 +178,12 @@ flowchart TD
 | Deploy to acc | ~2–3 minutes |
 | Deploy to prd | ~2–3 minutes |
 | **Full push → production** | **~10–15 minutes** |
-| Ingestion job (5 min run) | 5 minutes |
-| DLT pipeline (trigger mode) | 5–15 minutes |
-| Retraining nightly job | 30–90 minutes (4 models) |
+| Finnhub ingestion job (5 min run) | 5 minutes |
+| Alpha Vantage ingestion job | 2–5 minutes |
+| DLT pipeline (file-arrival trigger mode) | 5–15 minutes |
+| Discovery training (4 models) | 30–90 minutes |
+| Incremental retraining (2 models) | 15–45 minutes |
+| A/B test evaluation | 2–5 minutes |
 | Drift monitoring (every 30 min) | 2–5 minutes |
 
 ---
@@ -200,8 +206,11 @@ Developer push to feature branch
                     │                             └──► Smoke test (retrain job --no-wait)
                     │
                     └──► [Always running in Databricks]
-                              Ingestion     → every manual/scheduled run
-                              DLT           → triggered by ingestion
-                              Retraining    → nightly 00:00 UTC
-                              Drift Monitor → every 30 minutes
+                              Finnhub Ingestion   → manual/scheduled run
+                              AlphaVantage Ingest  → manual/scheduled run
+                              DLT Pipeline         → file-arrival triggered
+                              Discovery Training   → manual (initial bootstrap)
+                              Incremental Retrain  → nightly 00:00 UTC
+                              A/B Test Evaluation  → manual (post-canary)
+                              Drift Monitor        → every 30 minutes
 ```

@@ -80,14 +80,16 @@ config = ProjectConfig.from_yaml("../../project_config.yml", env="dev")
 
 ### `StreamingConfig`
 
-Controls the Finnhub WebSocket collector.
+Controls the Finnhub WebSocket and REST API collector.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `finnhub_api_key` | `str` | `""` | Finnhub WebSocket API key (from env var `${FINNHUB_API_KEY}`) |
+| `finnhub_api_key` | `str` | `""` | Finnhub API key (from env var `${FINNHUB_API_KEY}`) |
 | `finnhub_ws_url` | `str` | `"wss://ws.finnhub.io"` | WebSocket endpoint |
+| `finnhub_rest_url` | `str` | `"https://finnhub.io/api/v1"` | Finnhub REST API base URL |
 | `finnhub_symbols` | `list[str]` | `[]` | Ticker symbols to subscribe to |
 | `batch_interval_seconds` | `int` | `30` | How often buffer is flushed to Delta |
+| `finnhub_poll_interval_seconds` | `int` | `10` | Polling interval for REST API mode |
 | `checkpoint_base` | `str` | `"/Workspace/checkpoints/financial-anomaly"` | Spark streaming checkpoint root |
 | `max_records_per_batch` | `int` | `1000` | Buffer overflow threshold — triggers early flush |
 | `watermark_delay` | `str` | `"2 minutes"` | Late-arriving data tolerance for Spark Structured Streaming |
@@ -105,7 +107,7 @@ Controls the Alpha Vantage REST collector.
 | `alphavantage_base_url` | `str` | `"https://www.alphavantage.co/query"` | REST endpoint |
 | `symbols` | `list[str]` | `[]` | Tickers to pull history for |
 | `interval` | `str` | `"5min"` | OHLCV bar interval |
-| `outputsize` | `str` | `"full"` | `"compact"` (100 bars) or `"full"` (all history) |
+| `outputsize` | `str` | `"compact"` | `"compact"` (100 bars) or `"full"` (all history) |
 | `rate_limit_sleep` | `int` | `12` | Seconds to sleep between calls (avoid 5 req/min limit) |
 | `max_calls_per_day` | `int` | `25` | Hard cap on daily API calls |
 
@@ -971,7 +973,7 @@ historical:
   alphavantage_base_url: https://www.alphavantage.co/query
   symbols: [AAPL, MSFT, GOOGL, AMZN, TSLA]
   interval: 5min          # 5-minute OHLCV bars
-  outputsize: full        # Full history (not just last 100 bars)
+  outputsize: compact     # Last 100 bars (use 'full' for all history)
   rate_limit_sleep: 12    # 12s between calls = 5 req/min (free tier limit)
   max_calls_per_day: 25
 ```

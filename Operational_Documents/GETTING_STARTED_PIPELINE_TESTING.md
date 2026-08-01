@@ -84,15 +84,19 @@ Pass condition:
 
 ```bash
 # Run pipelines in dependency order:
-databricks bundle run -t dev financial_historical_ingestion   # Step 1a: ingest history (Alpha Vantage)
-databricks bundle run -t dev financial_streaming_workflow      # Step 1b: ingest stream (Finnhub) + DLT
-databricks bundle run -t dev financial_retraining_workflow     # Step 2: train + deploy model
-databricks bundle run -t dev drift_monitoring_job              # Step 3: drift check
+databricks bundle run -t dev financial_ingestion_workflow         # Step 1a: ingest stream (Finnhub)
+databricks bundle run -t dev financial_historical_ingestion       # Step 1b: ingest history (Alpha Vantage)
+databricks bundle run -t dev financial_processing_workflow        # Step 2: trigger DLT pipeline (or wait for file-arrival trigger)
+databricks bundle run -t dev financial_discovery_workflow         # Step 3: full tournament → champion (first time)
+databricks bundle run -t dev financial_retraining_workflow        # Step 3 (alt): incremental retrain → canary
+databricks bundle run -t dev financial_ab_testing_workflow        # Step 4: conclude A/B test
+databricks bundle run -t dev drift_monitoring_job                 # Step 5: drift check
 ```
 
 Pass conditions:
 - each run completes successfully,
-- retraining reaches model deployment step,
+- discovery/retraining reaches model deployment step,
+- A/B test concludes with PROMOTE or ROLLBACK,
 - drift monitoring emits decision output.
 
 ### 3.4 Verify outcomes in Databricks UI
@@ -291,7 +295,7 @@ Pass condition:
 Treat a candidate as ready only when all are true:
 - local pytest suite is green,
 - bundle validate and deploy are green in target env,
-- streaming, retraining, and drift runs are green,
+- ingestion, DLT, retraining, A/B test, and drift runs are green,
 - rollback process has been validated,
 - no blocking monitoring alerts remain,
 - PR was reviewed and merged (not pushed directly to main),
@@ -301,8 +305,9 @@ Treat a candidate as ready only when all are true:
 
 - `databricks.yml`
 - `project_config.yml`
-- `resources/ingestion_workflow.yml`
-- `resources/streaming_pipeline.yml`
+- `resources/finnhub_ingestion.yml`
+- `resources/alphavantage_ingestion.yml`
+- `resources/dlt_pipeline.yml`
 - `resources/retraining_workflow.yml`
 - `resources/drift_monitoring.yml`
 - `.github/workflows/ci.yml`
